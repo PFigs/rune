@@ -19,6 +19,8 @@ pub struct MarkdownStyle {
     pub(super) code_block_border: Color,
     pub(super) quote_rule: Color,
     pub(super) quote: QuoteLook,
+    /// Each [`AlertKind`]'s bar and title, in its order.
+    pub(super) alerts: [Color; 5],
     pub(super) rule: Color,
     pub(super) body: TextStyle,
     /// Levels 1 to 3, then 4 and deeper.
@@ -178,6 +180,8 @@ impl MarkdownStyle {
             code_block_border: c.border_muted,
             quote_rule: c.layer_03,
             quote: QuoteLook { width: 2.0, pad: 12.0, text: None },
+            // Important is purple, between the info blue and the danger red.
+            alerts: [c.info.icon, c.success.icon, tint(c.info.icon, c.danger.icon, 0.35), c.warning.icon, c.danger.icon],
             rule: c.border_base,
             body,
             headings: [heading(17.0, 24.0), heading(15.0, 24.0), heading(13.0, 20.0), heading(13.0, 20.0)],
@@ -321,6 +325,12 @@ impl MarkdownStyle {
     pub fn quote(mut self, rule: Color, width: f32, pad: f32, text: Color) -> Self {
         self.quote_rule = rule;
         self.quote = QuoteLook { width: width.max(0.0), pad: pad.max(0.0), text: Some(text) };
+        self
+    }
+    /// The bar and title of a GitHub alert of `kind` (`> [!NOTE]`); by default the kit's info,
+    /// success, warning and danger colours, and a purple for important.
+    pub fn alert(mut self, kind: AlertKind, c: Color) -> Self {
+        self.alerts[kind as usize] = c;
         self
     }
     /// The colour of a link under the pointer, underlined in it (the link colour by default).
@@ -581,6 +591,7 @@ impl std::hash::Hash for MarkdownStyle {
             code_block_border,
             quote_rule,
             quote,
+            alerts,
             rule,
             body,
             headings,
@@ -640,7 +651,7 @@ impl std::hash::Hash for MarkdownStyle {
         } = *self;
         (text, muted, accent, link_underline, code_bg, code_block_fill, code_block_border, quote_rule, rule).hash(state);
         (body, headings, code_block, (code_text, plain_code_text), shell, link_hover, list_outside, list_nested.map(|n| n.map(f32_bits)), table_align).hash(state);
-        (f32_bits(quote.width), f32_bits(quote.pad), quote.text).hash(state);
+        (f32_bits(quote.width), f32_bits(quote.pad), quote.text, alerts).hash(state);
         [inline_code_scale, inline_code_weight, inline_code_pad, code_block_pad[0], code_block_pad[1], list_indent, list_gap, strong_weight, table_min_column]
             .map(f32_bits)
             .hash(state);

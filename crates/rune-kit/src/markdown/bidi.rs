@@ -28,7 +28,8 @@ pub(super) fn blocks_dir(blocks: &[Block]) -> Option<Direction> {
     blocks.iter().find_map(|b| match b {
         Block::Para(inl) | Block::Heading(_, inl) => inline_dir(inl),
         Block::List { items, .. } => items.iter().find_map(|item| blocks_dir(item)),
-        Block::Quote(inner) => blocks_dir(inner),
+        Block::Quote(inner) | Block::Alert(_, inner) => blocks_dir(inner),
+        Block::Details { summary, .. } => inline_dir(summary),
         Block::Table(t) => table_dir(t),
         _ => None,
     })

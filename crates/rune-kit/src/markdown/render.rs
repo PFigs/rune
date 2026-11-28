@@ -150,7 +150,8 @@ pub(super) fn margins(b: &Block, s: &MarkdownStyle) -> (f32, f32) {
         Block::Heading(..) => (20.0, 8.0),
         Block::Code { .. } | Block::Diff(_) | Block::Mermaid(_) => (s.code_margin[0], s.code_margin[1]),
         Block::List { .. } => (8.0, 12.0),
-        Block::Quote(_) => (16.0, 16.0),
+        Block::Quote(_) | Block::Alert(..) => (16.0, 16.0),
+        Block::Details { .. } => (0.0, 12.0),
         Block::Rule => (32.0, 32.0),
         Block::Table(_) => (s.table_margin[0], s.table_margin[1]),
         Block::Image { .. } => (24.0, 24.0),
@@ -591,6 +592,39 @@ impl Renderer {
         r
     }
 
+    /// A block quote with its rule in `rule`, and an alert's `title` above its text in the same
+    /// colour.
+    fn quote(&self, inner: &[Block], map: &BlockMap, rule: Color, title: Option<&str>) -> El {
+        let s = &self.s;
+        let inner_maps = match map {
+            BlockMap::Quote(m) => m.as_slice(),
+            _ => &[][..],
+        };
+        let q = s.quote;
+        let flow = self.flow.get();
+        let first_task = self.next_task.get();
+        self.flow.set(Flow { ink: q.text.or(flow.ink), inset: flow.inset + q.width + q.pad, ..flow });
+        let mut drawn = self.blocks(inner, inner_maps, &[], false);
+        self.flow.set(flow);
+        if let Some(title) = title {
+            let head = text(title.to_owned()).font(TextStyle { weight: 600.0, ..s.body }).color(rule).exact_lines();
+            drawn = col().w_full().gap(4.0).child(self.with_reveal(head)).child(drawn);
+        }
+        // The rule stands on the side the quote starts on.
+        let quote = bidi::directed(
+            row()
+                .role("blockquote")
+                .w_full()
+                .child(el().w(q.width).h_full().radius((q.width / 2.0).min(1.0)).fill(rule))
+                .child(drawn.grow(1.0).shrink().pl(q.pad)),
+            bidi::blocks_dir(inner),
+        );
+        match &self.quote_frame {
+            Some(f) => f(quote, &QuoteFrame { text: &self.plain_text(inner, first_task, Flow { lead: None, ..flow }) }),
+            None => quote,
+        }
+    }
+
     pub(super) fn block(&self, b: &Block, map: &BlockMap) -> El {
         let s = &self.s;
         let inl_map = match map {
@@ -688,33 +722,19 @@ impl Renderer {
                 // stands on one rail; each item's paragraphs still read their own way.
                 bidi::directed(c, items.iter().find_map(|item| bidi::blocks_dir(item)))
             }
-            Block::Quote(inner) => {
-                let inner_maps = match map {
+            Block::Quote(inner) => self.quote(inner, map, s.quote_rule, None),
+            Block::Alert(kind, inner) => self.quote(inner, map, s.alerts[*kind as usize], Some(kind.title())),
+            Block::Details { summary, body } => {
+                let body_maps = match map {
                     BlockMap::Quote(m) => m.as_slice(),
                     _ => &[][..],
                 };
-                let q = s.quote;
-                let flow = self.flow.get();
-                let first_task = self.next_task.get();
-                self.flow.set(Flow { ink: q.text.or(flow.ink), inset: flow.inset + q.width + q.pad, ..flow });
-                let drawn = self.blocks(inner, inner_maps, &[], false);
-                self.flow.set(flow);
-                // The rule stands on the side the quote starts on.
-                let quote = bidi::directed(
-                    row()
-                        .role("blockquote")
-                        .w_full()
-                        .child(el().w(q.width).h_full().radius((q.width / 2.0).min(1.0)).fill(s.quote_rule))
-                        .child(drawn.grow(1.0).shrink().pl(q.pad)),
-                    bidi::blocks_dir(inner),
-                );
-                match &self.quote_frame {
-                    Some(f) => f(quote, &QuoteFrame { text: &self.plain_text(inner, first_task, Flow { lead: None, ..flow }) }),
-                    None => quote,
-                }
+                let marker = el().size(16.0, s.body.line_height).center().child(icon(&crate::glyphs::TRIANGLE_DOWN, 12.0).color(s.muted)).a11y_hidden();
+                let head = row().w_full().gap(4.0).child(marker).child(self.para(summary, None, s.body, self.flow.get().ink.unwrap_or(s.text)).grow(1.0).shrink());
+                col().role("group").w_full().child(head).child(self.blocks(body, body_maps, &[], false).mt(8.0))
             }
+            Block::Image { src, alt, title, width } => self.image(src, alt, title, *width),
             // A clear rule is spacing only (`hr { border: none; height: 0 }`).
-            Block::Image { src, alt, title } => self.image(src, alt, title),
             Block::Rule if s.rule.a <= 0.0 => el().w_full().h(0.0),
             Block::Rule => el().w_full().h(0.5).fill(s.rule),
         }

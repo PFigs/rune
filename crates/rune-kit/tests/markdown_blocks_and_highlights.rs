@@ -128,11 +128,11 @@ fn source_keys_do_not_shift_when_parsers_disagree() {
         // The caller splits a loose list into two blocks and keeps an HTML block that the
         // renderer omits. Neither boundary must steal the later paragraph's durable ID.
         let keys = [(0, "list"), (src.find("- second").unwrap(), "second-item"),
-            (src.find("<div>").unwrap(), "html"), (src.find("After").unwrap(), "after")];
+            (src.find("<!--").unwrap(), "html"), (src.find("After").unwrap(), "after")];
         col().w(320.0).child(Markdown::new(src.clone()).block_keys(keys).reveal(0.15)
             .selectable(true).streaming(true).build(&Kit::neutral(true)))
     }
-    let mut rt = Runtime::new("- first\n\n- second\n\n<div>ignored</div>\n\nAfter".to_owned(), view,
+    let mut rt = Runtime::new("- first\n\n- second\n\n<!-- ignored -->\n\nAfter".to_owned(), view,
         (320.0, 400.0), Env::new(true, 1.0));
     rt.frame(0.0);
     assert_eq!(by_key(&rt, "after").text.as_deref(), Some("After"));
@@ -614,7 +614,7 @@ fn review_highlight_mapping_edges_and_streaming() {
         ("> `one\n> two three four five`", "three", "three"),
         ("- `one\n  two three four five`", "three", "three"),
         ("https://example.org/needle", "needle", "needle"),
-        ("reference [^needle]\n\n[^needle]: text", "needle", "needle"),
+        ("reference [^needle]\n\n[^needle]: text", "needle", "¹"),
     ] {
         let start = src.find(needle).unwrap();
         let mut rt = Runtime::new((src.into(), vec![(start..start + needle.len(), Highlight::new())]), view, (480.0, 200.0), Env::new(true, 1.0));

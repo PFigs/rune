@@ -7,6 +7,10 @@
 //! while streaming is fine: an unclosed fence is a code block that keeps growing (a diagram
 //! fence draws as it grows; see Diagrams).
 //!
+//! GitHub's extras read as they do on GitHub: alerts (`> [!NOTE]`), footnotes, and the HTML a
+//! pull request's text uses (`<details>`, `<img>`, `<br>`; comments hidden, other tags dropped
+//! for their text).
+//!
 //! ```ignore
 //! let view = Markdown::new(&message.text).reveal(0.18).on_link(|s: &mut App, url| s.open(url)).build(&kit);
 //! // Without a Kit:
@@ -44,7 +48,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use rune::{Align, Color, Cursor, El, Family, Link, LinkPaint, Span, TextHighlight, TextStyle, Tx, col, el, icon, rich, row, text};
 
 use crate::Kit;
@@ -124,10 +128,38 @@ pub enum Block {
     Diff(String),
     /// A ```` ```mermaid ```` fence, closed or still arriving.
     Mermaid(String),
-    /// An image (`![alt](src "title")`) that stands as a block of its own, as `markdown.css`'s
-    /// `img { display: block }` sets one: a paragraph around it splits into the text before
-    /// and after it. An image inside a link or emphasis stays its alt text in the line.
-    Image { src: String, alt: String, title: String },
+    /// An image (`![alt](src "title")`, or `<img>` with its `width` in points) that stands as a
+    /// block of its own, as `markdown.css`'s `img { display: block }` sets one: a paragraph
+    /// around it splits into the text before and after it. An image inside a link or emphasis
+    /// stays its alt text in the line.
+    Image { src: String, alt: String, title: String, width: Option<f32> },
+    /// A GitHub alert (`> [!NOTE]`): a quote with a title line in its kind's colour.
+    Alert(AlertKind, Vec<Block>),
+    /// `<details>` with its `<summary>` text, drawn open.
+    Details { summary: Inline, body: Vec<Block> },
+}
+
+/// The kind of a GitHub alert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AlertKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
+impl AlertKind {
+    /// The title it draws, as GitHub writes it.
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            AlertKind::Note => "Note",
+            AlertKind::Tip => "Tip",
+            AlertKind::Important => "Important",
+            AlertKind::Warning => "Warning",
+            AlertKind::Caution => "Caution",
+        }
+    }
 }
 
 /// A GFM table. Rows may have fewer cells than there are columns.

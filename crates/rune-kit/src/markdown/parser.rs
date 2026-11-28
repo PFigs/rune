@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "gfm.rs"]
+mod gfm;
+
 /// Maps source UTF-8 byte ranges to rendered text UTF-8 byte ranges.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SpanMap(pub(super) Vec<(Range<usize>, Range<usize>)>);
@@ -119,6 +122,11 @@ pub(super) struct Builder {
     /// Each open image's source and title, beside `image_starts`.
     image_dests: Vec<(String, String)>,
     tail: Tail,
+    /// The HTML block being read, whole once it ends.
+    html: Option<String>,
+    /// Footnote labels in order of first reference, and each definition read so far.
+    notes: Vec<String>,
+    defs: Vec<gfm::Note>,
 }
 
 /// What the source ends inside, from the last block-level start the walk met.
@@ -191,7 +199,11 @@ pub(super) struct Open {
 
 enum Container {
     Root,
-    Quote,
+    Quote(Option<AlertKind>),
+    /// `<details>` and its summary so far.
+    Details(String),
+    /// A footnote definition, and how many list items and code blocks came before it.
+    Note(String, usize, usize),
     List(Option<u64>, Vec<Vec<Block>>, Vec<Vec<BlockMap>>),
     Item(usize),
     Table(Table, Vec<Inline>, Vec<SpanMap>, Vec<Vec<SpanMap>>, Vec<SpanMap>),
@@ -299,7 +311,13 @@ impl Builder {
                 }
             }
             Container::List(start, items, item_maps) => self.push(Block::List { start, items }, BlockMap::List(item_maps)),
-            Container::Quote => self.push(Block::Quote(blocks), BlockMap::Quote(maps)),
+            Container::Quote(None) => self.push(Block::Quote(blocks), BlockMap::Quote(maps)),
+            Container::Quote(Some(kind)) => self.push(Block::Alert(kind, blocks), BlockMap::Quote(maps)),
+            Container::Details(summary) => {
+                let summary = Inline { text: Some(summary.trim()).filter(|t| !t.is_empty()).unwrap_or("Details").to_owned(), ..Inline::default() };
+                self.push(Block::Details { summary, body: blocks }, BlockMap::Quote(maps));
+            }
+            Container::Note(label, tasks, sources) => self.end_note(label, blocks, maps, tasks, sources),
             Container::Table(mut t, cells, head, mut rows, cell_maps) => {
                 if !cells.is_empty() {
                     t.rows.push(cells);
@@ -314,7 +332,7 @@ impl Builder {
     /// Lifts the image whose alt text is `start..end` of the paragraph being read out into a
     /// [`Block::Image`] of its own, the text before it ending a paragraph and the text after it
     /// starting one. An image in a heading, a table cell, a link or emphasis stays in the line.
-    fn lift_image(&mut self, start: usize, end: usize, src: String, title: String) -> bool {
+    fn lift_image(&mut self, start: usize, end: usize, src: String, title: String, width: Option<f32>) -> bool {
         let Some((InlineKind::Para, inl, open, map)) = self.inline.as_mut() else { return false };
         // An image still arriving (no source yet) stays its alt text until it is whole.
         if !open.is_empty() || end > inl.text.len() || src.is_empty() {
@@ -342,7 +360,7 @@ impl Builder {
         });
         map.truncate_out(start);
         self.flush_inline();
-        self.push(Block::Image { src, alt, title }, BlockMap::Inline(alt_map));
+        self.push(Block::Image { src, alt, title, width }, BlockMap::Inline(alt_map));
         self.inline = Some((InlineKind::Para, Inline::default(), Vec::new(), SpanMap::default()));
         true
     }
@@ -462,8 +480,11 @@ pub(super) fn parse_doc_tail(src: &str, autolink: bool) -> (ParsedDoc, Tail) {
         image_ranges: Vec::new(),
         image_dests: Vec::new(),
         tail: Tail::None,
+        html: None,
+        notes: Vec::new(),
+        defs: Vec::new(),
     };
-    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_GFM | Options::ENABLE_FOOTNOTES;
     let mut events = super::interrupt::list_interrupts(src, Parser::new_ext(src, opts).into_offset_iter());
     while let Some((ev, range)) = events.next() {
         let starts_block = matches!(
@@ -524,9 +545,15 @@ pub(super) fn parse_doc_tail(src: &str, autolink: bool) -> (ParsedDoc, Tail) {
                     };
                     b.code = Some((String::new(), fence, SpanMap::default()));
                 }
-                Tag::BlockQuote(_) => {
+                Tag::BlockQuote(kind) => {
                     b.flush_inline();
-                    b.stack.push((Container::Quote, Vec::new(), Vec::new()));
+                    b.stack.push((Container::Quote(kind.map(gfm::alert)), Vec::new(), Vec::new()));
+                }
+                Tag::HtmlBlock => b.html = Some(String::new()),
+                Tag::FootnoteDefinition(label) => {
+                    b.flush_inline();
+                    let note = Container::Note(label.into_string(), b.tasks.len(), b.sources.len());
+                    b.stack.push((note, Vec::new(), Vec::new()));
                 }
                 Tag::List(start) => {
                     b.flush_inline();
@@ -597,13 +624,18 @@ pub(super) fn parse_doc_tail(src: &str, autolink: bool) -> (ParsedDoc, Tail) {
                         rows.push(std::mem::take(cell_maps));
                     }
                 }
-                TagEnd::BlockQuote(_) | TagEnd::Item | TagEnd::List(_) | TagEnd::Table => b.pop_container(),
+                TagEnd::BlockQuote(_) | TagEnd::Item | TagEnd::List(_) | TagEnd::Table | TagEnd::FootnoteDefinition => b.pop_container(),
+                TagEnd::HtmlBlock => {
+                    if let Some(html) = b.html.take() {
+                        b.html_block(&html);
+                    }
+                }
                 TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link => close(&mut b),
                 TagEnd::Image => {
                     if let Some(start) = b.image_starts.pop() {
                         let end = b.inline().1.text.len();
                         let (src, title) = b.image_dests.pop().unwrap_or_default();
-                        if !b.lift_image(start, end, src, title) {
+                        if !b.lift_image(start, end, src, title, None) {
                             b.image_ranges.push((start, end));
                         }
                     }
@@ -664,6 +696,13 @@ pub(super) fn parse_doc_tail(src: &str, autolink: bool) -> (ParsedDoc, Tail) {
                 b.flush_inline();
                 b.push(Block::Rule, BlockMap::None);
             }
+            Event::Html(t) => {
+                if let Some(html) = &mut b.html {
+                    html.push_str(&t);
+                }
+            }
+            Event::InlineHtml(t) => b.inline_html(&t, range),
+            Event::FootnoteReference(label) => b.note_ref(&label, range),
             _ => {}
         }
     }
@@ -682,6 +721,12 @@ pub(super) fn parse_doc_tail(src: &str, autolink: bool) -> (ParsedDoc, Tail) {
     {
         *blocks.last_mut().unwrap() = Block::Table(t);
         *maps.last_mut().unwrap() = map;
+    }
+    // Footnote definitions draw last, under a rule, numbered in order of first reference.
+    if let Some((list, map)) = b.notes_list() {
+        blocks.extend([Block::Rule, list]);
+        maps.extend([BlockMap::None, map]);
+        b.block_starts.extend([src.len(); 2]);
     }
     ((blocks, b.sources, b.tasks, b.cuts, b.block_starts, maps), b.tail)
 }

@@ -53,11 +53,12 @@ impl Markdown {
 }
 
 impl Renderer {
-    pub(super) fn image(&self, src: &str, alt: &str, title: &str) -> El {
+    pub(super) fn image(&self, src: &str, alt: &str, title: &str, width: Option<f32>) -> El {
         let shown = self.images.as_ref().and_then(|f| f(src)).filter(|i| i.is_ready() && i.error().is_none()).and_then(|i| Some((i.size()?, i)));
         let Some(([w, _], picture)) = shown else { return self.broken(alt) };
-        // Its own size in points, as a browser draws an image's pixels at 1x, up to the text's width.
-        let mut e = el().role("image").label(if alt.is_empty() { "Image preview" } else { alt }).w_full().max_w(w as f32).pixels(picture.pixels()).radius(4.0).cursor(Cursor::ZoomIn);
+        // Its `width`, or its own size in points as a browser draws an image's pixels at 1x, up
+        // to the text's width.
+        let mut e = el().role("image").label(if alt.is_empty() { "Image preview" } else { alt }).w_full().max_w(width.unwrap_or(w as f32)).pixels(picture.pixels()).radius(4.0).cursor(Cursor::ZoomIn);
         if !title.is_empty() {
             e = e.help(title);
         }
