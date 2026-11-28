@@ -73,7 +73,8 @@ pub use style::MarkdownStyle;
 use crate::budget::Budget;
 use crate::syntax::{Highlighter, SyntaxTheme};
 pub use crate::syntax::Syntax;
-use links::{CodeLink, LinkHelp, LinkLook, LinkRing, LinkWire};
+use links::{CodeLink, LinkHelp, LinkLook, LinkRing, LinkWire, NodeWire};
+#[cfg(feature = "mermaid")] pub(crate) use links::node_wire;
 pub use cache::parse_cached;
 pub use highlight::{Highlight, HighlightItem};
 pub use parser::parse;
@@ -191,7 +192,7 @@ pub struct Markdown {
     autolink: bool,
     reveal: f32,
     streaming: bool,
-    on_link: Option<LinkWire>,
+    on_link: Option<(LinkWire, NodeWire)>,
     on_link_secondary: Option<LinkWire>,
     link_look: Option<LinkLook>,
     link_help: Option<LinkHelp>,

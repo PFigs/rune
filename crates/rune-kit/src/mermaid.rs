@@ -18,16 +18,29 @@
 //! skipped and the rest draws; an unknown diagram type, or a source where nothing reads, returns
 //! `None`, and [`crate::Markdown`] falls back to the code block.
 
-use rune::El;
+use std::rc::Rc;
 
-use crate::markdown::{DiagramPaint, MarkdownStyle};
+use rune::{El, Tx};
+use rune_mermaid::{LinkWire, Mode};
+
+use crate::markdown::{DiagramPaint, MarkdownStyle, node_wire};
 
 pub use rune_mermaid::{DiagramStyle, Drawing, Hover, may_draw, supported};
 
 /// `src` drawn as a diagram card with `style`'s diagram colours, or `None` when it is outside
-/// the supported subset.
+/// the supported subset. A flowchart node that a `click` line links opens its URL when pressed.
 pub fn render(src: &str, style: &MarkdownStyle) -> Option<El> {
-    diagram(src, &style.diagram, false, false)
+    diagram(src, &style.diagram, false, false, None)
+}
+
+/// [`render`], with a press on a flowchart node that a `click` line links (`click A "url"` or
+/// `click A href "url"`) calling `on_link` with the URL rather than opening it.
+///
+/// ```ignore
+/// mermaid::render_with_links(src, &style, |s: &mut App, url, _| s.open_pr_by_url(url))
+/// ```
+pub fn render_with_links<S: 'static>(src: &str, style: &MarkdownStyle, on_link: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Option<El> {
+    diagram(src, &style.diagram, false, false, Some(&*node_wire(Rc::new(on_link))))
 }
 
 /// [`render`]'s title and drawing without the card, laid out for a card `max_width` points wide
@@ -54,14 +67,15 @@ fn hover(paint: &DiagramPaint) -> Hover {
 /// `streaming`: the reply is still arriving, so what's new since the last build comes in on its
 /// own; `open`: `src` is the complete lines of a fence still arriving, so the diagram only grows
 /// ([`rune_mermaid::render_streaming`]) until the fence closes and it settles
-/// ([`rune_mermaid::render_streamed`]).
-pub(crate) fn diagram(src: &str, paint: &DiagramPaint, streaming: bool, open: bool) -> Option<El> {
-    let render = match (streaming, open) {
-        (false, _) => rune_mermaid::render_with_hover,
-        (true, true) => rune_mermaid::render_streaming,
-        (true, false) => rune_mermaid::render_streamed,
+/// ([`rune_mermaid::render_streamed`]); `link`: what a press on a linked node does, or `None`
+/// to open its URL.
+pub(crate) fn diagram(src: &str, paint: &DiagramPaint, streaming: bool, open: bool, link: Option<LinkWire<'_>>) -> Option<El> {
+    let mode = match (streaming, open) {
+        (false, _) => Mode::Still,
+        (true, true) => Mode::Growing,
+        (true, false) => Mode::Settled,
     };
-    let card = render(src, &style(paint), hover(paint), paint.hover)?;
+    let card = rune_mermaid::render_with_links(src, &style(paint), hover(paint), paint.hover, mode, link)?;
     // A drawing says nothing to a screen reader: it reads the diagram's kind, then its source.
     Some(card.role("figure").label(kind(src)).description(src.trim()))
 }

@@ -3,6 +3,8 @@ use super::*;
 use rune::PointerPress;
 
 pub(super) type LinkWire = Rc<dyn Fn(El) -> El>;
+/// Makes a diagram node's link element pressable, given its URL.
+pub(crate) type NodeWire = Rc<dyn Fn(El, &str) -> El>;
 pub(super) type LinkLook = Rc<dyn Fn(&str) -> Option<(Span, LinkPaint)>>;
 pub(super) type LinkRing = Rc<dyn Fn(&str) -> Option<(Color, f32)>>;
 pub(super) type LinkHelp = Rc<dyn Fn(&str) -> Option<String>>;
@@ -11,8 +13,9 @@ pub(super) type CodeLink = (Rc<dyn Fn(&str) -> Option<String>>, Color);
 impl Markdown {
     /// Called with a link's destination when it is clicked, or pressed with Enter or Space
     /// while focused. With a handler, links show a hand and a solid underline under the
-    /// pointer and are Tab stops; without one they are styled text only. Shares its slot with
-    /// [`Self::on_link_tx`] (the later call wins).
+    /// pointer and are Tab stops; without one they are styled text only. A diagram's node that
+    /// a `click` line links calls it too. Shares its slot with [`Self::on_link_tx`] (the later
+    /// call wins).
     pub fn on_link<S: 'static>(self, f: impl Fn(&mut S, &str) + 'static) -> Self {
         self.on_link_tx(move |s: &mut S, url, _| f(s, url))
     }
@@ -21,10 +24,12 @@ impl Markdown {
     /// `on_link` or `on_link_tx` handler (the later call wins).
     pub fn on_link_tx<S: 'static>(mut self, f: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
         let f = Rc::new(f);
-        self.on_link = Some(Rc::new(move |e: El| {
+        let node = node_wire(f.clone());
+        let text: LinkWire = Rc::new(move |e: El| {
             let f = f.clone();
             e.on_link(move |s: &mut S, url, tx| f(s, url, tx))
-        }));
+        });
+        self.on_link = Some((text, node));
         self
     }
     /// Called with a link's destination and the point (window points) when a right-click (or
@@ -74,6 +79,15 @@ impl Markdown {
         self.code_link = Some((Rc::new(f), color));
         self
     }
+}
+
+/// `f` as the press of a diagram node's link.
+pub(crate) fn node_wire<S: 'static>(f: Rc<impl Fn(&mut S, &str, &mut Tx) + 'static>) -> NodeWire {
+    Rc::new(move |e: El, url: &str| {
+        let f = f.clone();
+        let url = url.to_owned();
+        e.on_press_tx(move |s: &mut S, tx| f(s, &url, tx))
+    })
 }
 
 impl Renderer {
@@ -141,7 +155,7 @@ impl Renderer {
             None => hover(url),
         };
         let e = inl.links.iter().fold(e, |e, (a, b, url)| e.link(Link::new(*a..*b, url.clone()).hover(hover_at(*a, *b, url)).help(help(url))));
-        let e = match &self.on_link { Some(f) => f(e), None => e };
+        let e = match &self.on_link { Some((f, _)) => f(e), None => e };
         match &self.on_link_secondary { Some(f) => f(e), None => e }
     }
 }

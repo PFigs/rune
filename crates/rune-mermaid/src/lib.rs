@@ -14,7 +14,7 @@
 //! longer forms for longer links, labels as `-- text -->`, `-- "text" -->` or `-->|text|`; chains
 //! (`A --> B --> C`), `&` groups, quoted labels, `<br>` and `\n` breaks, nested `subgraph … end`
 //! (including edges to/from subgraph ids), node tints from `style`/`classDef`/`class`/`:::class`,
-//! and edge tints from `linkStyle`.
+//! edge tints from `linkStyle`, and node links from `click A "url"` and `click A href "url"`.
 //!
 //! **Sequence diagrams** (`sequenceDiagram`): `participant` and `actor` with `as` aliases;
 //! `box` participant column groups; `rect` highlight bands; messages `->`, `-->`, `->>`, `-->>`,
@@ -224,7 +224,7 @@ pub fn render(src: &str, style: &DiagramStyle) -> Option<El> {
 /// or class diagram node; an edge, or its label, lights itself and its label whatever `hover` is
 /// short of [`Hover::Off`].
 pub fn render_with_hover(src: &str, style: &DiagramStyle, hover: Hover, color: Color) -> Option<El> {
-    render_inner(src, style, hover, color, Mode::Still)
+    render_with_links(src, style, hover, color, Mode::Still, None)
 }
 
 /// [`render_with_hover`] for a source still arriving (pass only its complete lines): each node,
@@ -232,14 +232,14 @@ pub fn render_with_hover(src: &str, style: &DiagramStyle, hover: Hover, color: C
 /// The diagram only grows: what's drawn keeps its order and place, as far as what's new leaves
 /// room, and no gap closes.
 pub fn render_streaming(src: &str, style: &DiagramStyle, hover: Hover, color: Color) -> Option<El> {
-    render_inner(src, style, hover, color, Mode::Growing)
+    render_with_links(src, style, hover, color, Mode::Growing, None)
 }
 
 /// [`render_streaming`] for the whole source once it has all arrived: laid out as
 /// [`render_with_hover`] lays it out, so the diagram settles there in one glide, while what's
 /// new since the last build still comes in on its own.
 pub fn render_streamed(src: &str, style: &DiagramStyle, hover: Hover, color: Color) -> Option<El> {
-    render_inner(src, style, hover, color, Mode::Settled)
+    render_with_links(src, style, hover, color, Mode::Settled, None)
 }
 
 /// A diagram's title and drawing without its card, for a viewer that frames and scales it
@@ -254,6 +254,17 @@ pub struct Drawing {
     pub surface_border: Color,
 }
 
+/// [`render_with_hover`], [`render_streamed`] or [`render_streaming`], as `mode` says, with each
+/// flowchart node that a `click` line links (`click A "url"` or `click A href "url"`) handed to
+/// `link` with the element over its box and the URL: `link` makes it do what the app wants on a
+/// press, as [`El::on_press_tx`] does. The element is a link with the node's label and a
+/// pointing hand. Without `link`, a press opens the URL, as [`El::href`] does.
+pub fn render_with_links(src: &str, style: &DiagramStyle, hover: Hover, color: Color, mode: Mode, link: Option<LinkWire<'_>>) -> Option<El> {
+    let hover = (hover != Hover::Off).then_some((hover, color));
+    let scene = if mode == Mode::Growing { scenes::growing(src, style, hover) } else { scenes::built(src, style, hover, None).0 };
+    scene.map(|s| s.el(style, mode != Mode::Still, link))
+}
+
 /// [`render_with_hover`]'s title and drawing alone, laid out and fitted for `style.max_width`
 /// as its card would be.
 pub fn render_drawing(src: &str, style: &DiagramStyle, hover: Hover, color: Color) -> Option<Drawing> {
@@ -262,20 +273,20 @@ pub fn render_drawing(src: &str, style: &DiagramStyle, hover: Hover, color: Colo
     Some(Drawing { el, size, surface: style.surface, surface_border: style.surface_border })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    /// Laid out afresh and drawn the frame it mounts.
-    Still,
-    /// Laid out afresh; what's new comes in on its own.
-    Settled,
-    /// Held to the build one line shorter ([`steady`]); what's new comes in on its own.
-    Growing,
-}
+/// Makes a linked node's element do what the app wants on a press, given the element and the
+/// node's URL ([`render_with_links`]).
+pub type LinkWire<'a> = &'a dyn Fn(El, &str) -> El;
 
-fn render_inner(src: &str, style: &DiagramStyle, hover: Hover, color: Color, mode: Mode) -> Option<El> {
-    let hover = (hover != Hover::Off).then_some((hover, color));
-    let scene = if mode == Mode::Growing { scenes::growing(src, style, hover) } else { scenes::built(src, style, hover, None).0 };
-    scene.map(|s| s.el(style, mode != Mode::Still))
+/// How [`render_with_links`] builds a diagram.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Laid out afresh and drawn the frame it mounts, as [`render_with_hover`] does.
+    Still,
+    /// Laid out afresh; what's new comes in on its own, as [`render_streamed`] does.
+    Settled,
+    /// Held to the build one line shorter; what's new comes in on its own, as
+    /// [`render_streaming`] does.
+    Growing,
 }
 
 /// Whether `src` parses as a supported diagram.

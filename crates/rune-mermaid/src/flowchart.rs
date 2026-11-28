@@ -21,6 +21,8 @@ pub(crate) struct Node {
     pub cluster: Option<usize>,
     pub style: NodeStyle,
     pub explicit_shape: bool,
+    /// The URL a `click` line links it to.
+    pub link: Option<String>,
 }
 
 #[derive(Debug)]
@@ -52,6 +54,7 @@ pub(crate) fn parse(header: &str, body: &[&str]) -> Option<Flowchart> {
         default_edge_style: EdgeStyle::default(),
         edge_styles: HashMap::new(),
         edge_ids: HashSet::new(),
+        links: HashMap::new(),
         over: false,
     };
     // A statement that doesn't read is skipped; one past the bounds leaves the whole diagram as source.
@@ -64,6 +67,7 @@ pub(crate) fn parse(header: &str, body: &[&str]) -> Option<Flowchart> {
     }
     for (id, &idx) in &p.ids {
         p.f.nodes[idx].style = p.styles.get(id);
+        p.f.nodes[idx].link = p.links.remove(id);
     }
     for (i, e) in p.f.edges.iter_mut().enumerate() {
         let mut st = p.default_edge_style;
@@ -149,6 +153,8 @@ struct Parser {
     default_edge_style: EdgeStyle,
     edge_styles: HashMap<usize, EdgeStyle>,
     edge_ids: HashSet<String>,
+    /// Node ids to the URLs their `click` lines give.
+    links: HashMap<String, String>,
     /// Set once the source goes past [`MAX_ITEMS`] or [`MAX_DEPTH`].
     over: bool,
 }
@@ -232,7 +238,11 @@ impl Parser {
                     }
                 }
             }
-            "click" | "accTitle" | "accDescr" => {}
+            "click" => {
+                let (id, url) = click(&s["click".len()..])?;
+                self.links.insert(id, url);
+            }
+            "accTitle" | "accDescr" => {}
             _ => self.chain(s)?,
         }
         Some(())
@@ -299,6 +309,7 @@ impl Parser {
                     cluster,
                     style: NodeStyle::default(),
                     explicit_shape: false,
+                    link: None,
                 });
                 self.ids.insert(id, self.f.nodes.len() - 1);
                 self.f.nodes.len() - 1
@@ -317,6 +328,16 @@ impl Parser {
         }
         Some(i)
     }
+}
+
+/// `A "url"` or `A href "url"`, with any tooltip and target after it left out. A callback
+/// (`A callback`, `A call f()`) reads as nothing.
+fn click(rest: &str) -> Option<(String, String)> {
+    let (id, rest) = rest.trim().split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix("href").map_or(rest, str::trim_start).strip_prefix('"')?;
+    let url = rest.split_once('"')?.0.trim();
+    (!url.is_empty()).then(|| (id.to_owned(), url.to_owned()))
 }
 
 /// A node as written in a chain: its id, its shape and label if given, and a `:::class`.
@@ -695,6 +716,7 @@ pub(crate) fn draw_canvas(f: &Flowchart, paint: &DiagramStyle, hover: Option<(Ho
     let names = names(f);
     let mut c = layered_canvas(f.dir, &nodes, &names.nodes, &f.edges, &clusters, &SPACING, paint, hover)?;
     c.names = names;
+    c.links = f.nodes.iter().enumerate().filter_map(|(i, n)| Some((i, n.link.clone()?, n.label.clone()))).collect();
     Some(c)
 }
 

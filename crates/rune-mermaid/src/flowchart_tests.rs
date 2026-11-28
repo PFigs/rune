@@ -314,3 +314,12 @@ fn boundary_points_sit_on_the_outline() {
     let e = boundary(NodeShape::Circle, c, [40.0, 40.0], [30.0, 40.0]);
     assert!((dist(c, e) - 20.0).abs() < 1e-4);
 }
+
+#[test]
+fn click_lines_link_their_nodes_to_urls() {
+    let f = flow(
+        "graph TD\n  A --> B\n  C\n  D\n  E\n  click A \"https://a.dev\"\n  click B href \"https://b.dev/x?y=1\" \"Open B\" _blank\n  click C callback\n  click D call go()\n  click Z \"https://nobody.dev\"",
+    );
+    let links: Vec<(&str, Option<&str>)> = f.nodes.iter().map(|n| (n.id.as_str(), n.link.as_deref())).collect();
+    assert_eq!(links, [("A", Some("https://a.dev")), ("B", Some("https://b.dev/x?y=1")), ("C", None), ("D", None), ("E", None)]);
+}

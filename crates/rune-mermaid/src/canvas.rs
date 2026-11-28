@@ -1,9 +1,9 @@
 //! Vector canvas, text measurement, geometry primitives and scene assembly for [`crate::render`].
 
-use rune::{Align, Color, El, LineCap, Shape, TextStyle, Transition, canvas, col, el, text};
+use rune::{Align, Color, Cursor, El, LineCap, Shape, TextStyle, Transition, canvas, col, el, text};
 
-use crate::DiagramStyle;
-use crate::hover::{Hover, Spot, Trace};
+use crate::{DiagramStyle, LinkWire};
+use crate::hover::{Hover, LinkSpot, Spot, Trace};
 use crate::parts::{LabelKey, Mark, Names, Piece, pieces};
 
 /// The card's padding on each side.
@@ -109,6 +109,8 @@ pub(crate) struct Canvas {
     /// Per edge: its ends and its drawing in the hover colour.
     pub(crate) traces: Vec<Trace>,
     pub(crate) hover: Option<(Hover, Color)>,
+    /// Per linked node: its index, its `click` URL and its label.
+    pub(crate) links: Vec<(usize, String, String)>,
     /// Where each node, edge and frame's drawing starts ([`Canvas::part`]), and their names.
     pub(crate) marks: Vec<Mark>,
     pub(crate) names: Names,
@@ -261,6 +263,7 @@ impl Canvas {
         };
         let (pieces, label_keys) = pieces(&self, map);
         let hovers = self.hovers(map, paint);
+        let links = self.link_spots(map);
         let labels = self.labels.into_iter().map(|l| Label { at: map(l.at), ..l }).collect();
         let full = [b[2] - b[0] + 2.0 * pad, b[3] - b[1] + 2.0 * pad];
         let size = [full[0] * scale, full[1] * scale];
@@ -274,6 +277,7 @@ impl Canvas {
             labels,
             label_keys,
             hovers,
+            links,
             lit,
             #[cfg(test)]
             ops: self.ops,
@@ -296,6 +300,8 @@ pub(crate) struct Scene {
     pub(crate) label_keys: Vec<LabelKey>,
     /// The hover groups over edges, edge labels and nodes, and what each lights up.
     pub(crate) hovers: Vec<Spot>,
+    /// The nodes a `click` line links.
+    pub(crate) links: Vec<LinkSpot>,
     /// The hover colour.
     lit: Color,
     /// What the pieces draw, in the diagram's own points.
@@ -313,8 +319,9 @@ impl Scene {
 
     /// The diagram card. `streaming`: its source is still arriving, so each node, edge and frame
     /// new since the last build comes in on its own ([`crate::parts::Kind::enter`]); otherwise
-    /// everything shows the frame it mounts.
-    pub(crate) fn el(&self, paint: &DiagramStyle, streaming: bool) -> El {
+    /// everything shows the frame it mounts. `link` makes each linked node's box pressable
+    /// ([`crate::render_with_links`]).
+    pub(crate) fn el(&self, paint: &DiagramStyle, streaming: bool, link: Option<LinkWire<'_>>) -> El {
         let still = |t: Transition| if streaming { t } else { Transition::none() };
         let mut card = col()
             .w_full()
@@ -334,7 +341,7 @@ impl Scene {
         if let Some(title) = self.title_el(paint, streaming) {
             card = card.gap(TITLE_GAP).child(title);
         }
-        card.child(self.diagram_el(streaming))
+        card.child(self.diagram_el(streaming, link))
     }
 
     /// The title and drawing without the card around them, and the size they take.
@@ -346,7 +353,7 @@ impl Scene {
             size = [size[0].max(t[0] + 2.0), size[1] + t[1] + TITLE_GAP];
             out = out.gap(TITLE_GAP).child(title);
         }
-        (out.child(self.diagram_el(false)), size)
+        (out.child(self.diagram_el(false, None)), size)
     }
 
     fn title_el(&self, paint: &DiagramStyle, streaming: bool) -> Option<El> {
@@ -354,7 +361,7 @@ impl Scene {
         self.title.as_ref().map(|title| text(title.clone()).key("title").font(title_font(paint)).color(paint.text).transition(still))
     }
 
-    fn diagram_el(&self, streaming: bool) -> El {
+    fn diagram_el(&self, streaming: bool, link: Option<LinkWire<'_>>) -> El {
         let [w, h] = self.full;
         let still = |t: Transition| if streaming { t } else { Transition::none() };
         // Fit destinations before springing them. Multiplying a springing canvas size by a
@@ -400,6 +407,14 @@ impl Scene {
             }
             let exit = if streaming { Transition { insertion: rune::Effect::IDENTITY, ..Transition::opacity() } } else { Transition::none() };
             body = body.child(el().key(s.key.clone()).absolute(0.0, 0.0).offset(r[0] * scale, r[1] * scale).size(r[2] * scale, r[3] * scale).hover_group().transition(exit).child(glow).a11y_hidden());
+        }
+        for l in &self.links {
+            let r = l.rect;
+            let area = el().key(l.key.clone()).absolute(0.0, 0.0).offset(r[0] * scale, r[1] * scale).size(r[2] * scale, r[3] * scale).role("link").label(l.label.clone()).cursor(Cursor::Pointer).transition(Transition::none());
+            body = body.child(match link {
+                Some(f) => f(area, &l.url),
+                None => area.href(l.url.clone()),
+            });
         }
         el().key("diagram").size(self.size[0], self.size[1]).transition(still(Transition::opacity())).child(body)
     }

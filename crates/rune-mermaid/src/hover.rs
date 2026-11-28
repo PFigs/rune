@@ -42,6 +42,15 @@ pub(crate) struct Trace {
     pub label: Option<(usize, [f32; 4])>,
 }
 
+/// A node's `click` link: keyed by the node (`link:n:A`), its box (`[x, y, w, h]`, finished),
+/// its URL and the node's label, which names it to a reader.
+pub(crate) struct LinkSpot {
+    pub key: String,
+    pub rect: [f32; 4],
+    pub url: String,
+    pub label: String,
+}
+
 /// One hover group: what it is, keyed by the piece it lights (`hover:n:A`, `hover:e:A>B.0`, and
 /// `hover:e:A>B.t` over its label) so it stays that node or edge however the layout moves, where (`[x, y, w, h]`, finished), what it
 /// draws lit, and which labels it shows in the hover colour.
@@ -53,11 +62,9 @@ pub(crate) struct Spot {
 }
 
 impl Canvas {
-    /// Node `i` drawn as `outline`: hovering it lights up its traces.
+    /// Node `i` drawn as `outline`: hovering it lights up its traces, and a link on it is
+    /// pressed there.
     pub(crate) fn region(&mut self, i: usize, outline: Vec<[f32; 2]>) {
-        if self.hover.is_none() {
-            return;
-        }
         if self.regions.len() <= i {
             self.regions.resize(i + 1, Vec::new());
         }
@@ -148,6 +155,19 @@ impl Canvas {
             spots.push(Spot { key: key(Part::Index(Kind::Node, v)), rect: rect(lo, hi), lit: shape, labels });
         }
         spots
+    }
+
+    /// Each linked node's box, `[x, y, w, h]` once mapped.
+    pub(crate) fn link_spots(&self, map: impl Fn([f32; 2]) -> [f32; 2]) -> Vec<LinkSpot> {
+        self.links
+            .iter()
+            .filter_map(|(v, url, label)| {
+                let (lo, hi) = bounds(self.regions.get(*v).filter(|r| r.len() >= 3)?);
+                let (a, z) = (map(lo), map(hi));
+                let key = format!("link:{}", self.part_key(&Part::Index(Kind::Node, *v)).0);
+                Some(LinkSpot { key, rect: [a[0], a[1], z[0] - a[0], z[1] - a[1]], url: url.clone(), label: label.clone() })
+            })
+            .collect()
     }
 }
 

@@ -8,7 +8,7 @@ pub(super) struct Renderer {
     pub(super) highlights: Vec<(Vec<Range<usize>>, Highlight)>,
     pub(super) reveal: f32,
     pub(super) streaming: bool,
-    pub(super) on_link: Option<LinkWire>,
+    pub(super) on_link: Option<(LinkWire, NodeWire)>,
     pub(super) on_link_secondary: Option<LinkWire>,
     pub(super) link_look: Option<LinkLook>,
     pub(super) link_help: Option<LinkHelp>,
@@ -528,7 +528,8 @@ impl Renderer {
             // The card sits in a bare holder, so a fence that draws nothing yet holds its place
             // and the card mounts into it (fading in) rather than the block turning into one.
             let holder = || col().w_full().transition(rune::Transition::none());
-            if let Some(d) = crate::mermaid::diagram(lines, &self.s.diagram, self.streaming, open) {
+            let link = self.on_link.as_ref().map(|l| &*l.1);
+            if let Some(d) = crate::mermaid::diagram(lines, &self.s.diagram, self.streaming, open, link) {
                 let card = d.key("card");
                 let card = match &self.diagram_frame {
                     Some(f) => f(card, &DiagramFrame { index, source: lines, open }),
