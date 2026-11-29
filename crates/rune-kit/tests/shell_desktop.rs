@@ -19,6 +19,7 @@ struct S {
     picked: usize,
     closed: Vec<usize>,
     reduced: bool,
+    title: bool,
 }
 
 fn state() -> S {
@@ -30,6 +31,7 @@ fn state() -> S {
         picked: 0,
         closed: Vec::new(),
         reduced: false,
+        title: false,
     }
 }
 
@@ -56,7 +58,12 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
     });
     let sidebar = Sidebar::new().inset(0.0).header_gap(4.0).header_padding(8.0, 16.0).row_gap(4.0).header(SidebarRow::new("Home").build(&k).key("home"));
     let sidebar = rows.fold(sidebar, |sb, r| sb.child(r));
-    SplitView::new(col().key("body").w_full().h_full())
+    let split = SplitView::new(col().key("body").w_full().h_full());
+    let split = match s.title {
+        true => split.sidebar_title(el().key("title").w_full().h(20.0)),
+        false => split,
+    };
+    split
         .sidebar(&s.sidebar, |s: &mut S| &mut s.sidebar, sidebar.build(&k))
         .inspector(&s.inspector, |s: &mut S| &mut s.inspector, col().key("details"))
         .toolbar(Toolbar::new().leading(el().key("lead").size(20.0, 20.0)).title("Title"))
@@ -194,6 +201,18 @@ fn the_toggle_sits_at_the_headers_end_and_floats_past_the_lights_when_closed() {
     let t = find(&rt, "sidebar-toggle").rect;
     assert_eq!(t[0], inset + 16.0, "past the lights");
     assert_eq!(find(&rt, "lead").rect[0], inset + 16.0 + 28.0 + 4.0, "the toolbar starts past the toggle");
+}
+
+#[test]
+fn a_sidebar_title_fills_the_band_from_the_lights_to_the_toggle() {
+    let mut rt = runtime(S { title: true, ..state() });
+    rt.set_titlebar_inset(74.0);
+    settle(&mut rt);
+    let title = find(&rt, "title").rect;
+    let toggle = find(&rt, "sidebar-toggle").rect;
+    assert_eq!(title[0], 74.0 + 16.0, "past the lights");
+    assert_eq!(title[0] + title[2] + 8.0, toggle[0], "up to the toggle");
+    assert_eq!(title[1] + title[3] / 2.0, toggle[1] + toggle[3] / 2.0, "on the toggle's centre line");
 }
 
 /// The pointer rests at the window's edge; returns the runtime with the sidebar peeking.

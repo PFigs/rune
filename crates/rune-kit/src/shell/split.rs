@@ -145,6 +145,7 @@ pub struct SplitView {
     motion: PaneMotion,
     peek: Option<SidebarPeek>,
     reduced: bool,
+    sidebar_title: Option<El>,
 }
 
 impl SplitView {
@@ -163,6 +164,7 @@ impl SplitView {
             motion: PaneMotion::new(),
             peek: None,
             reduced: false,
+            sidebar_title: None,
         }
     }
     /// The leading pane. `access` finds its state in the app's; the grip and the toggle button
@@ -185,6 +187,13 @@ impl SplitView {
     /// Points the traffic lights take at the window's leading edge: `Cx::titlebar_inset`.
     pub fn titlebar_inset(mut self, points: f32) -> Self {
         self.inset = points.max(0.0);
+        self
+    }
+    /// Content for the sidebar's part of the title bar band, from past the traffic lights to the
+    /// toggle (with [`SidebarToggle::in_header`]) or the sidebar's edge. It slides and hides with
+    /// the sidebar. Give it `w_full` to fill that room.
+    pub fn sidebar_title(mut self, e: El) -> Self {
+        self.sidebar_title = Some(e);
         self
     }
     /// Leaves out the sidebar's toggle button (the app shows its own, or none).
@@ -237,8 +246,9 @@ impl SplitView {
         self
     }
 
-    pub fn build(self, k: &Kit) -> El {
+    pub fn build(mut self, k: &Kit) -> El {
         let c = &k.c;
+        let sidebar_title = self.sidebar_title.take();
         let t = self.toggle;
         let side = t.side();
         let top = if self.in_panel { self.frame } else { 0.0 };
@@ -322,8 +332,12 @@ impl SplitView {
                 .center_y()
                 .window_drag()
                 .child(el().key("sidebar-titlebar-clear").w((clear - self.padding[0]).max(0.0)).motion(spring).a11y_hidden());
+            band = match sidebar_title {
+                Some(e) => band.child(row().key("sidebar-title").grow(1.0).min_w(0.0).center_y().child(e)),
+                None => band.child(el().key("sidebar-spacer").grow(1.0).a11y_hidden()),
+            };
             if toggle && t.in_header {
-                band = band.child(el().key("sidebar-spacer").grow(1.0).a11y_hidden()).child(el().key("sidebar-toggle-slot").w(side).ml(8.0).a11y_hidden());
+                band = band.child(el().key("sidebar-toggle-slot").w(side).ml(8.0).a11y_hidden());
             }
             let content = Contents { pad: self.padding, slide: peek.is_some(), peek, band: Some(band) };
             dock(&d, "sidebar-pane", p, true, content)
