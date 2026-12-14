@@ -1,0 +1,1 @@
+- **A diff can take one file's whole text after it shows.** `DiffState::set_file` shows a new `FileDiff` in place of one file, for example one built from the file's whole text so its unchanged lines can be expanded. The file keeps its fold, and the other files keep their revealed lines.

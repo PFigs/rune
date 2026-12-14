@@ -255,20 +255,9 @@ impl DiffState {
     /// Annotations stay; drop or remap them with [`DiffState::set_annotations`].
     pub fn set_files(&mut self, files: Vec<FileDiff>) {
         self.ui = files.iter().map(|f| FileUi { collapsed: false, revealed: vec![(0, 0); f.hunks.len() + 1] }).collect();
-        self.side_lines = files
-            .iter()
-            .map(|f| {
-                f.hunks
-                    .iter()
-                    .map(|h| {
-                        let on = |side: Side| (0..h.lines.len() as u32).filter(|&i| h.lines[i as usize].number(side).is_some()).collect();
-                        [on(Side::Old), on(Side::New)]
-                    })
-                    .collect()
-            })
-            .collect();
+        self.side_lines = files.iter().map(side_lines).collect();
         self.gaps = files.iter().map(gaps).collect();
-        self.digits = files.iter().map(|f| f.last_line().max(1).ilog10() + 1).map(|d| d.max(3)).collect();
+        self.digits = files.iter().map(digits).collect();
         self.columns = files.iter().map(FileDiff::columns).max().unwrap_or(0);
         self.files = files;
         self.set_selection(None);
@@ -277,6 +266,23 @@ impl DiffState {
         self.reported = None;
         self.visible_rows = 0..0;
         self.index_annotations();
+        self.rebuild();
+    }
+
+    /// Show `diff` in place of file `file`, as when its whole text arrives. The file keeps its
+    /// fold, and the other files keep their revealed lines. A selection in the file is cleared.
+    pub fn set_file(&mut self, file: usize, diff: FileDiff) {
+        let Some(ui) = self.ui.get_mut(file) else { return };
+        ui.revealed = vec![(0, 0); diff.hunks.len() + 1];
+        self.side_lines[file] = side_lines(&diff);
+        self.gaps[file] = gaps(&diff);
+        self.digits[file] = digits(&diff);
+        self.files[file] = diff;
+        self.columns = self.files.iter().map(FileDiff::columns).max().unwrap_or(0);
+        if self.selection().is_some_and(|r| r.file == file) {
+            self.set_selection(None);
+        }
+        self.chunks.borrow_mut().clear();
         self.rebuild();
     }
 
@@ -879,6 +885,17 @@ impl DiffState {
 }
 
 /// The unchanged ranges before each hunk of `f` and after its last.
+/// Per hunk, per side: the index in the hunk of each of its lines on that side.
+fn side_lines(f: &FileDiff) -> Vec<[Vec<u32>; 2]> {
+    let on = |h: &super::model::Hunk, side: Side| (0..h.lines.len() as u32).filter(|&i| h.lines[i as usize].number(side).is_some()).collect();
+    f.hunks.iter().map(|h| [on(h, Side::Old), on(h, Side::New)]).collect()
+}
+
+/// The digits `f`'s line numbers take, at least three.
+fn digits(f: &FileDiff) -> u32 {
+    (f.last_line().max(1).ilog10() + 1).max(3)
+}
+
 fn gaps(f: &FileDiff) -> Vec<Gap> {
     let mut out = Vec::with_capacity(f.hunks.len() + 1);
     let (mut old, mut new) = (1, 1);
@@ -938,6 +955,21 @@ mod tests {
         assert_eq!((0..3).map(|f| s.collapsed(f)).collect::<Vec<_>>(), [true, false, true]);
         s.set_collapsed_where(|f| f != 1);
         assert_eq!(s.rev, rev + 1, "no rebuild when nothing changes");
+    }
+
+    #[test]
+    fn set_file_replaces_one_file_and_keeps_how_the_others_show() {
+        let old = numbered(100);
+        let new = old.replace("line 50\n", "line fifty\n");
+        let patch = "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -2,1 +2,1 @@\n-line 2\n+line two\n";
+        let mut s = DiffState::new(vec![FileDiff::from_texts("a.txt", &old, &new), super::super::model::parse(patch).remove(0)]);
+        s.expand(0, 0, Expand::All);
+        s.set_collapsed(1, true);
+        let a = shown(&s);
+        s.set_file(1, FileDiff::from_texts("b.txt", &old, &old.replace("line 2\n", "line two\n")));
+        assert!(s.files()[1].expandable());
+        assert!(s.collapsed(1), "the replaced file keeps its fold");
+        assert_eq!(shown(&s), a, "the other file keeps its revealed lines");
     }
 
     #[test]
